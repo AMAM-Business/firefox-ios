@@ -104,41 +104,11 @@ class ScreenshotHelper {
             }
             // Handle webview screenshots
         } else {
-            let configuration = WKSnapshotConfiguration()
-            configuration.afterScreenUpdates = true
-
-            // apply bounds only for iPhone in portrait, as otherwise it results in
-            // bad screenshot view port.
-            if shouldCropScreenshot {
-                configuration.rect = screenshotBounds
-            }
-            webView.setPullRefreshVisibility(isVisible: false)
-
-            webView.takeSnapshot(with: configuration) { [weak tab] image, error in
-                webView.setPullRefreshVisibility(isVisible: true)
-                if let image, let tab {
-                    tab.hasHomeScreenshot = false
-                    tab.setScreenshot(image)
-                    store.dispatch(
-                        ScreenshotAction(
-                            windowUUID: windowUUID,
-                            tab: tab,
-                            actionType:
-                                ScreenshotActionType.screenshotTaken
-                        )
-                    )
-                } else if let error = error {
-                    self.logger.log("Tab Snapshot Error",
-                                    level: .debug,
-                                    category: .tabs,
-                                    description: error.localizedDescription)
-                } else {
-                    self.logger.log("Tab Snapshot Error",
-                                    level: .debug,
-                                    category: .tabs,
-                                    description: "No error description")
-                }
-            }
+            tab.hasHomeScreenshot = false
+            tab.setScreenshot(webView.filteredSnapshot)
+            store.dispatch(
+                ScreenshotAction(windowUUID: windowUUID, tab: tab, actionType: .screenshotTaken)
+            )
         }
     }
 }

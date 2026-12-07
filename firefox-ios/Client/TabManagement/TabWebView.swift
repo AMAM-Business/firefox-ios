@@ -4,6 +4,7 @@
 
 import Common
 import GameController
+import Vision
 import WebKit
 
 import class Storage.CertStore
@@ -112,7 +113,81 @@ class TabWebView: WKWebView, MenuHelperWebViewInterface, ThemeApplicable, Notifi
         self.certStore = certStore
         self.notificationCenter = notificationCenter
         super.init(frame: frame, configuration: configuration)
+        locationObservation = observe(\.url, options: [.new]) { [weak self] _, _ in
+            ensureMainThread { self?.restartFilteredRendering() }
+        }
         observeHardwareKeyboardChanges()
+    }
+
+    private let filteredSurface: UIImageView = {
+        let view = UIImageView()
+        view.backgroundColor = .black
+        view.isOpaque = true
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        view.translatesAutoresizingMaskIntoConstraints = false
+        return view
+    }()
+    private var renderTask: Task<Void, Never>?
+    private var locationObservation: NSKeyValueObservation?
+    var filteredSnapshot: UIImage? { filteredSurface.image }
+
+    override func willMove(toSuperview newSuperview: UIView?) {
+        renderTask?.cancel()
+        filteredSurface.image = nil
+        filteredSurface.removeFromSuperview()
+        super.willMove(toSuperview: newSuperview)
+    }
+
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        guard let superview else { return }
+        superview.insertSubview(filteredSurface, aboveSubview: self)
+        NSLayoutConstraint.activate([
+            filteredSurface.leadingAnchor.constraint(equalTo: leadingAnchor),
+            filteredSurface.trailingAnchor.constraint(equalTo: trailingAnchor),
+            filteredSurface.topAnchor.constraint(equalTo: topAnchor),
+            filteredSurface.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+        restartFilteredRendering()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        restartFilteredRendering()
+    }
+
+    private func restartFilteredRendering() {
+        renderTask?.cancel()
+        filteredSurface.image = nil
+        guard window != nil, filteredSurface.superview != nil else { return }
+        renderTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                await self?.renderFilteredViewport()
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+    }
+
+    private func renderFilteredViewport() async {
+        guard !bounds.isEmpty, !isHidden, window?.windowScene?.activationState == .foregroundActive else {
+            filteredSurface.image = nil
+            return
+        }
+        let size = bounds.size
+        let location = url
+        let options = WKSnapshotConfiguration()
+        options.snapshotWidth = NSNumber(value: Double(min(size.width, 1024)))
+        let snapshot = try? await takeSnapshot(configuration: options)
+        guard !Task.isCancelled else { return }
+        var output: UIImage?
+        if let bitmap = snapshot?.cgImage {
+            output = await Task.detached(priority: .userInitiated) {
+                ViewportPersonFilter.render(bitmap)
+            }.value
+        }
+        guard !Task.isCancelled else { return }
+        filteredSurface.image = size == bounds.size && location == url ? output : nil
     }
 
     required init?(coder: NSCoder) {
@@ -353,5 +428,40 @@ class TabWebView: WKWebView, MenuHelperWebViewInterface, ThemeApplicable, Notifi
         leakIdentifierView.accessibilityTraits = [.button]
         root.view.addSubview(leakIdentifierView)
         uiTestLeakView = leakIdentifierView
+    }
+}
+
+enum ViewportPersonFilter {
+    nonisolated static func render(_ bitmap: CGImage) -> UIImage? {
+        let bodies = VNDetectHumanRectanglesRequest()
+        bodies.upperBodyOnly = false
+        let faces = VNDetectFaceRectanglesRequest()
+        do {
+            try VNImageRequestHandler(cgImage: bitmap).perform([bodies, faces])
+        } catch {
+            return nil
+        }
+        guard let people = bodies.results, let portraits = faces.results else { return nil }
+        let boxes = people.map(\.boundingBox) + portraits.map(\.boundingBox)
+        let image = UIImage(cgImage: bitmap)
+        guard !boxes.isEmpty else { return image }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: image.size, format: format).image { renderer in
+            image.draw(at: .zero)
+            renderer.cgContext.setFillColor(CGColor(gray: 0, alpha: 1))
+            for box in boxes {
+                renderer.cgContext.fill(maskRect(for: box, size: image.size))
+            }
+        }
+    }
+
+    nonisolated static func maskRect(for box: CGRect, size: CGSize) -> CGRect {
+        let rect = CGRect(x: box.minX * size.width,
+                          y: (1 - box.maxY) * size.height,
+                          width: box.width * size.width,
+                          height: box.height * size.height)
+        return rect.insetBy(dx: -rect.width * 0.08, dy: -rect.height * 0.08)
     }
 }

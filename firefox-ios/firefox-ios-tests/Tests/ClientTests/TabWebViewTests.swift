@@ -29,6 +29,20 @@ class TabWebViewTests: XCTestCaseRootViewController, UIGestureRecognizerDelegate
         try await super.tearDown()
     }
 
+    func testViewportMaskMapsVisionCoordinatesToTopLeftWithMargin() {
+        let mask = ViewportPersonFilter.maskRect(
+            for: CGRect(x: 0.25, y: 0.5, width: 0.5, height: 0.25),
+            size: CGSize(width: 200, height: 400)
+        )
+        XCTAssertEqual(mask, CGRect(x: 42, y: 92, width: 116, height: 116))
+    }
+
+    func testDetachedTabHasNoFilteredSnapshot() async throws {
+        let subject = try await createSubject()
+        subject.removeFromSuperview()
+        XCTAssertNil(subject.filteredSnapshot)
+    }
+
     func testBasicTabWebView_doesntLeak() async throws {
         _ = try await createSubject()
     }
