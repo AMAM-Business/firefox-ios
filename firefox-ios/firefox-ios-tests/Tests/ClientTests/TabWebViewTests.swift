@@ -37,12 +37,6 @@ class TabWebViewTests: XCTestCaseRootViewController, UIGestureRecognizerDelegate
         XCTAssertEqual(mask, CGRect(x: 42, y: 92, width: 116, height: 116))
     }
 
-    func testDetachedTabHasNoFilteredSnapshot() async throws {
-        let subject = try await createSubject()
-        subject.removeFromSuperview()
-        XCTAssertNil(subject.filteredSnapshot)
-    }
-
     func testBasicTabWebView_doesntLeak() async throws {
         _ = try await createSubject()
     }

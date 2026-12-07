@@ -105,10 +105,20 @@ class ScreenshotHelper {
             // Handle webview screenshots
         } else {
             tab.hasHomeScreenshot = false
-            tab.setScreenshot(webView.filteredSnapshot)
-            store.dispatch(
-                ScreenshotAction(windowUUID: windowUUID, tab: tab, actionType: .screenshotTaken)
-            )
+            let configuration = WKSnapshotConfiguration()
+            if shouldCropScreenshot { configuration.rect = screenshotBounds }
+            Task { @MainActor [weak tab] in
+                guard let bitmap = try? await webView.takeSnapshot(configuration: configuration).cgImage else {
+                    tab?.setScreenshot(nil)
+                    return
+                }
+                let image = await ViewportPersonFilter.shared.render(bitmap)
+                guard let tab, tab.webView === webView else { return }
+                tab.setScreenshot(image)
+                store.dispatch(
+                    ScreenshotAction(windowUUID: windowUUID, tab: tab, actionType: .screenshotTaken)
+                )
+            }
         }
     }
 }

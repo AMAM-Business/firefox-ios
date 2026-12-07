@@ -323,7 +323,7 @@ extension BrowserViewController: WKUIDelegate {
                                           webView: WKWebView,
                                           elements: ContextMenuHelper.Elements) -> UIContextMenuConfiguration {
         return UIContextMenuConfiguration(identifier: nil,
-                                          previewProvider: contextMenuPreviewProvider(for: url, webView: webView),
+                                          previewProvider: nil,
                                           actionProvider: contextMenuActionProvider(for: url,
                                                                                     webView: webView,
                                                                                     elements: elements))
@@ -346,31 +346,6 @@ extension BrowserViewController: WKUIDelegate {
                                         webView: webView)
             return UIMenu(title: url.normalizedHostWithLRI ?? url.absoluteString, children: actions)
         }
-    }
-
-    private func contextMenuPreviewProvider(for url: URL, webView: WKWebView) -> UIContextMenuContentPreviewProvider? {
-        let provider: UIContextMenuContentPreviewProvider = {
-            guard self.profile.prefs.boolForKey(PrefsKeys.ContextMenuShowLinkPreviews) ?? true else { return nil }
-
-            let previewViewController = ContextMenuPreviewViewController()
-            previewViewController.view.isUserInteractionEnabled = false
-
-            let configuration = webView.configuration
-            // Ensures the preview doesn't autoplay media [FXIOS-15375]
-            configuration.allowsInlineMediaPlayback = false
-            configuration.allowsPictureInPictureMediaPlayback = false
-            configuration.mediaTypesRequiringUserActionForPlayback = .all
-            configuration.allowsAirPlayForMediaPlayback = false
-            let clonedWebView = WKWebView(frame: webView.frame, configuration: configuration)
-
-            previewViewController.view.addSubview(clonedWebView)
-            clonedWebView.pinToSuperview()
-
-            clonedWebView.load(URLRequest(url: url))
-
-            return previewViewController
-        }
-        return provider
     }
 
     func addTab(rURL: URL, isPrivate: Bool, currentTab: Tab) {

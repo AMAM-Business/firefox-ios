@@ -1,0 +1,56 @@
+name: Filtered Firefox iOS
+on:
+  push:
+    branches: [ios/on-device-viewport-filter]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: filtered-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    outputs:
+      runner: ${{ steps.pool.outputs.runner }}
+    steps:
+      - id: pool
+        name: Select available Apple silicon pool
+        env:
+          GH_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN || github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          runner='"xcode-27"'
+          if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100" > "$RUNNER_TEMP/runners.json"; then
+            # An optional speed tier is assigned by the runner owner after benchmarking.
+            pool=$(jq -c '[.[].runners[] | select(.status == "online" and .busy == false)
+              | [.labels[].name | ascii_downcase] as $labels
+              | select((["self-hosted","macos","arm64","xcode-27"] - $labels) == [])
+              | if ($labels | index("ios-fast")) then 0 else 1 end] | min' "$RUNNER_TEMP/runners.json")
+            case "$pool" in
+              0) runner='["self-hosted","macOS","ARM64","xcode-27","ios-fast"]' ;;
+              1) runner='["self-hosted","macOS","ARM64","xcode-27"]' ;;
+            esac
+          fi
+          echo "runner=$runner" >> "$GITHUB_OUTPUT"
+  build:
+    needs: select
+    runs-on: ${{ fromJSON(needs.select.outputs.runner) }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build device archive
+        run: bash scripts/filtered-ios/build.sh "$RUNNER_TEMP/filtered-ios-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fennec-unsigned
+          path: ${{ runner.temp }}/filtered-ios-${{ github.run_id }}-${{ github.run_attempt }}/*.ipa
+          if-no-files-found: error
+          retention-days: 1
+      - name: Clean build output
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/filtered-ios-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"

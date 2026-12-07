@@ -12,6 +12,7 @@ class SceneDelegate: UIResponder,
                      UIWindowSceneDelegate,
                      FeatureFlaggable {
     var window: UIWindow?
+    private var filteredDisplay: FilteredSceneDisplay?
 
     let profile: Profile = AppContainer.shared.resolve()
     lazy var introScreenManager = IntroScreenManager(prefs: profile.prefs)
@@ -51,9 +52,12 @@ class SceneDelegate: UIResponder,
             prefs: profile.prefs
         )
 
+        guard let windowScene = scene as? UIWindowScene else { return }
+        filteredDisplay = FilteredSceneDisplay(scene: windowScene)
         let sceneCoordinator = SceneCoordinator(scene: scene, introManager: introScreenManager)
         self.sceneCoordinator = sceneCoordinator
         self.window = sceneCoordinator.window
+        filteredDisplay?.source = sceneCoordinator.window
         sceneCoordinator.start()
         handle(connectionOptions: connectionOptions, in: scene)
         if !sessionManager.launchSessionProvider.openedFromExternalSource {
@@ -62,6 +66,8 @@ class SceneDelegate: UIResponder,
     }
 
     func sceneDidDisconnect(_ scene: UIScene) {
+        filteredDisplay?.suspend()
+        filteredDisplay = nil
         let logUUID = sceneCoordinator?.windowUUID.uuidString ?? "<nil>"
         logger.log("SceneDelegate: scene did disconnect. UUID: \(logUUID)", level: .info, category: .lifecycle)
         // Handle clean-up here for closing windows on iPad
@@ -92,6 +98,8 @@ class SceneDelegate: UIResponder,
         let logUUID = sceneCoordinator?.windowUUID.uuidString ?? "<nil>"
         logger.log("SceneDelegate: scene did become active. UUID: \(logUUID)", level: .info, category: .lifecycle)
 
+        filteredDisplay?.resume()
+
         // Resume previously stopped downloads for, and on, THIS scene only.
         if let uuid = sceneCoordinator?.windowUUID {
             downloadQueue.resumeAll(for: uuid)
@@ -103,6 +111,10 @@ class SceneDelegate: UIResponder,
         // The set of open windows may have changed; only offer the "Combine Windows" Quick Action
         // when 2+ windows are open.
         MergeWindowsQuickActionController().update()
+    }
+
+    func sceneWillResignActive(_ scene: UIScene) {
+        filteredDisplay?.suspend()
     }
 
     // MARK: - Transitioning to Background
@@ -271,5 +283,69 @@ class SceneDelegate: UIResponder,
                 }
             }
         }
+    }
+}
+
+@MainActor
+private final class FilteredSceneDisplay {
+    weak var source: UIWindow?
+    private let cover: UIWindow
+    private let output = UIImageView()
+    private var task: Task<Void, Never>?
+
+    init(scene: UIWindowScene) {
+        cover = UIWindow(windowScene: scene)
+        cover.windowLevel = .init(rawValue: UIWindow.Level.alert.rawValue + 1)
+        cover.backgroundColor = .black
+        cover.isOpaque = true
+        cover.isUserInteractionEnabled = false
+        cover.accessibilityElementsHidden = true
+        let controller = UIViewController()
+        output.backgroundColor = .black
+        output.isOpaque = true
+        controller.view = output
+        cover.rootViewController = controller
+        cover.isHidden = false
+    }
+
+    func suspend() {
+        task?.cancel()
+        task = nil
+        output.image = nil
+    }
+
+    func resume() {
+        suspend()
+        task = Task { @MainActor [weak self] in
+            await ViewportPersonFilter.shared.warmUp()
+            while !Task.isCancelled {
+                guard let self else { return }
+                await displayFrame()
+                let delay: UInt64 = ProcessInfo.processInfo.isLowPowerModeEnabled ? 100_000_000 : 16_666_667
+                try? await Task.sleep(nanoseconds: delay)
+            }
+        }
+    }
+
+    private func displayFrame() async {
+        guard let source, !source.bounds.isEmpty, source.windowScene?.activationState == .foregroundActive else {
+            output.image = nil
+            return
+        }
+        let bounds = source.bounds
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = true
+        format.scale = min(source.screen.scale, 2048 / max(bounds.width, bounds.height))
+        var complete = false
+        let captured = UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
+            complete = source.drawHierarchy(in: bounds, afterScreenUpdates: false)
+        }
+        guard complete, let bitmap = captured.cgImage else {
+            output.image = nil
+            return
+        }
+        let result = await ViewportPersonFilter.shared.render(bitmap)
+        guard !Task.isCancelled else { return }
+        output.image = source.bounds == bounds ? result : nil
     }
 }
