@@ -104,40 +104,20 @@ class ScreenshotHelper {
             }
             // Handle webview screenshots
         } else {
+            tab.hasHomeScreenshot = false
             let configuration = WKSnapshotConfiguration()
-            configuration.afterScreenUpdates = true
-
-            // apply bounds only for iPhone in portrait, as otherwise it results in
-            // bad screenshot view port.
-            if shouldCropScreenshot {
-                configuration.rect = screenshotBounds
-            }
-            webView.setPullRefreshVisibility(isVisible: false)
-
-            webView.takeSnapshot(with: configuration) { [weak tab] image, error in
-                webView.setPullRefreshVisibility(isVisible: true)
-                if let image, let tab {
-                    tab.hasHomeScreenshot = false
-                    tab.setScreenshot(image)
-                    store.dispatch(
-                        ScreenshotAction(
-                            windowUUID: windowUUID,
-                            tab: tab,
-                            actionType:
-                                ScreenshotActionType.screenshotTaken
-                        )
-                    )
-                } else if let error = error {
-                    self.logger.log("Tab Snapshot Error",
-                                    level: .debug,
-                                    category: .tabs,
-                                    description: error.localizedDescription)
-                } else {
-                    self.logger.log("Tab Snapshot Error",
-                                    level: .debug,
-                                    category: .tabs,
-                                    description: "No error description")
+            if shouldCropScreenshot { configuration.rect = screenshotBounds }
+            Task { @MainActor [weak tab] in
+                guard let bitmap = try? await webView.takeSnapshot(configuration: configuration).cgImage else {
+                    tab?.setScreenshot(nil)
+                    return
                 }
+                let image = await ViewportPersonFilter.shared.render(bitmap)
+                guard let tab, tab.webView === webView else { return }
+                tab.setScreenshot(image)
+                store.dispatch(
+                    ScreenshotAction(windowUUID: windowUUID, tab: tab, actionType: .screenshotTaken)
+                )
             }
         }
     }

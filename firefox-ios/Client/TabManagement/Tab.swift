@@ -549,23 +549,29 @@ class Tab: NSObject,
             requiredConfiguration.defaultWebpagePreferences = pagePrefs
         }
 
+        requiredConfiguration.allowsInlineMediaPlayback = true
+        requiredConfiguration.allowsPictureInPictureMediaPlayback = false
+        requiredConfiguration.allowsAirPlayForMediaPlayback = false
+        if #available(iOS 15.4, *) {
+            requiredConfiguration.preferences.isElementFullscreenEnabled = false
+        }
+
         let webView = TabWebView(frame: .zero,
                                  configuration: requiredConfiguration,
                                  windowUUID: windowUUID,
                                  certStore: profile.certStore)
         webView.configure(delegate: self, navigationDelegate: navigationDelegate)
         webView.accessibilityLabel = .WebViewAccessibilityLabel
-        webView.allowsBackForwardNavigationGestures = true
-        webView.allowsLinkPreview = true
+        webView.allowsBackForwardNavigationGestures = false
+        webView.allowsLinkPreview = false
 
         // Allow Safari Web Inspector (requires toggle in Settings > Safari > Advanced).
         if #available(iOS 16.4, *) {
             webView.isInspectable = true
         }
 
-        // Turning off masking allows the web content to flow outside of the scrollView's frame
-        // which allows the content appear beneath the toolbars in the BrowserViewController
-        webView.scrollView.layer.masksToBounds = false
+        webView.clipsToBounds = true
+        webView.scrollView.layer.masksToBounds = true
 
         restore(webView, interactionState: restoreSessionData)
 

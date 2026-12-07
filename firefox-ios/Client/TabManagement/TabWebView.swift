@@ -4,6 +4,7 @@
 
 import Common
 import GameController
+import Vision
 import WebKit
 
 import class Storage.CertStore
@@ -353,5 +354,55 @@ class TabWebView: WKWebView, MenuHelperWebViewInterface, ThemeApplicable, Notifi
         leakIdentifierView.accessibilityTraits = [.button]
         root.view.addSubview(leakIdentifierView)
         uiTestLeakView = leakIdentifierView
+    }
+}
+
+actor ViewportPersonFilter {
+    static let shared = ViewportPersonFilter()
+    private let bodies = VNDetectHumanRectanglesRequest()
+    private let faces = VNDetectFaceRectanglesRequest()
+    private var warmed = false
+
+    private init() {
+        bodies.upperBodyOnly = false
+    }
+
+    func warmUp() {
+        guard !warmed else { return }
+        guard let buffer = CGContext(data: nil, width: 256, height: 256, bitsPerComponent: 8,
+                                     bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                     bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+              let image = buffer.makeImage() else { return }
+        warmed = render(image) != nil
+    }
+
+    func render(_ bitmap: CGImage) -> UIImage? {
+        do {
+            try VNImageRequestHandler(cgImage: bitmap).perform([bodies, faces])
+        } catch {
+            return nil
+        }
+        guard let people = bodies.results, let portraits = faces.results else { return nil }
+        let boxes = people.map(\.boundingBox) + portraits.map(\.boundingBox)
+        let image = UIImage(cgImage: bitmap)
+        guard !boxes.isEmpty else { return image }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: image.size, format: format).image { renderer in
+            image.draw(at: .zero)
+            renderer.cgContext.setFillColor(CGColor(gray: 0, alpha: 1))
+            for box in boxes {
+                renderer.cgContext.fill(Self.maskRect(for: box, size: image.size))
+            }
+        }
+    }
+
+    nonisolated static func maskRect(for box: CGRect, size: CGSize) -> CGRect {
+        let rect = CGRect(x: box.minX * size.width,
+                          y: (1 - box.maxY) * size.height,
+                          width: box.width * size.width,
+                          height: box.height * size.height)
+        return rect.insetBy(dx: -rect.width * 0.08, dy: -rect.height * 0.08)
     }
 }
