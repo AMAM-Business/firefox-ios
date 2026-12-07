@@ -317,17 +317,18 @@ private final class FilteredSceneDisplay {
     func resume() {
         suspend()
         task = Task { @MainActor [weak self] in
+            let filter = SceneFrameFilter()
             await ViewportPersonFilter.shared.warmUp()
             while !Task.isCancelled {
                 guard let self else { return }
-                await displayFrame()
+                await displayFrame(using: filter)
                 let delay: UInt64 = ProcessInfo.processInfo.isLowPowerModeEnabled ? 100_000_000 : 16_666_667
                 try? await Task.sleep(nanoseconds: delay)
             }
         }
     }
 
-    private func displayFrame() async {
+    private func displayFrame(using filter: SceneFrameFilter) async {
         guard let source, !source.bounds.isEmpty, source.windowScene?.activationState == .foregroundActive else {
             output.image = nil
             return
@@ -344,8 +345,31 @@ private final class FilteredSceneDisplay {
             output.image = nil
             return
         }
-        let result = await ViewportPersonFilter.shared.render(bitmap)
+        let result = await filter.render(bitmap)
         guard !Task.isCancelled else { return }
         output.image = source.bounds == bounds ? result : nil
+    }
+}
+
+private actor SceneFrameFilter {
+    private var previous: (pixels: CFData, bitmap: CGImage, result: UIImage)?
+
+    func render(_ bitmap: CGImage) async -> UIImage? {
+        let pixels = bitmap.dataProvider?.data
+        if let previous, let pixels,
+           bitmap.width == previous.bitmap.width, bitmap.height == previous.bitmap.height,
+           bitmap.bytesPerRow == previous.bitmap.bytesPerRow,
+           bitmap.bitsPerComponent == previous.bitmap.bitsPerComponent,
+           bitmap.bitmapInfo == previous.bitmap.bitmapInfo,
+           bitmap.colorSpace == previous.bitmap.colorSpace,
+           CFEqual(pixels, previous.pixels) {
+            return previous.result
+        }
+        previous = nil
+        guard !Task.isCancelled, let result = await ViewportPersonFilter.shared.render(bitmap) else { return nil }
+        if let pixels {
+            previous = (pixels, bitmap, result)
+        }
+        return result
     }
 }

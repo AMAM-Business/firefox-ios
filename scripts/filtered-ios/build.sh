@@ -9,7 +9,7 @@ trap 'rm -rf "$work"' EXIT
 [[ $(uname -m) == arm64 ]] || { echo "Requires an Apple silicon Mac" >&2; exit 1; }
 xcodebuild -version
 bash ./bootstrap.sh firefox
-args=(-project firefox-ios/Client.xcodeproj -scheme Fennec -configuration Release -destination 'generic/platform=iOS' -archivePath "$work/Fennec.xcarchive" -derivedDataPath "$work/DerivedData" -skipMacroValidation)
+args=(-project firefox-ios/Client.xcodeproj -scheme Firefox -configuration Firefox -destination 'generic/platform=iOS' -archivePath "$work/Fennec.xcarchive" -derivedDataPath "$work/DerivedData" -skipMacroValidation)
 if [[ -n ${EXPORT_OPTIONS_PLIST:-} ]]; then
     xcodebuild archive "${args[@]}" "${@:2}"
     xcodebuild -exportArchive -archivePath "$work/Fennec.xcarchive" -exportPath "$out" -exportOptionsPlist "$EXPORT_OPTIONS_PLIST"
